@@ -60,3 +60,17 @@ Setup timings: Drive->local copy of the 37GB prequant cache 9m34s; dependency in
 
 - Free Colab disconnects on idle/long sessions and enforces a GPU usage quota; a 3x5s 1344x768 job at ~79min/segment can exceed one session. Save every segment to Drive immediately, and prefer steps=2.
 - `H3_GROUP_STREAM_HOST=file` + prequant cache on local disk is what makes group streaming fit in 12.67GB host RAM at all.
+
+## v3 defaults (2026-12-19, Kaggle dual T4 verified)
+
+- `mute=False` native synchronized audio (AAC 32kHz track; do not mute),
+  `steps=4` turbo, 1344x768, 5s per segment, seed 42.
+- `H3_GROUP_STREAM_HOST=file`, `H3_GROUP_STREAM_RING=6` (supersedes RING=3 above;
+  still read-wait 105.5s -> 61.5s, video pass read-wait 0.00s with warm page cache).
+  Pinned host residency needs >=40GB available RAM; Kaggle 31GB is refused by the guard.
+- Prompt template (in `h3_gen.py` PROMPT_TEMPLATE / SEGMENT_PROMPTS): fixed camera,
+  static medium shot, exactly one SpongeBob and one Patrick (pink starfish, green
+  shorts), no duplicates/extra limbs, ONE clear action per segment
+  (seg1 wave, seg2 bow once, seg3 one fist bump), explicit `Audio: ... synchronized sound.`
+- Measured: GEN 7655s / 8452s (dual-GPU parallel) / 7793s (pipelined),
+  avg_step 2479/2747/2524s, peak VRAM 12.79GB. See BENCHMARKS.md.
