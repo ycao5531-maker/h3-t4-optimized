@@ -47,3 +47,26 @@ Without H3_GROUP_STREAM_HOST=file the runner refuses to start on 12.67GB host RA
   the resident multi-segment script still need an end-to-end validation run.
 - Resident process saves per-segment Python/TE/VAE reload (most of the 264.8s
   still time was load), i.e. roughly 3-4 minutes per extra segment.
+
+## Kaggle dual T4, v3 defaults (2026-12-19, measured)
+
+Hardware: 2x Tesla T4 15GB, 31GB RAM (30.8GB available), 4 CPU. Upstream @ 247ebdd.
+Config: mute=False (native audio), steps=4 turbo (3 denoise passes), 1344x768, 5s,
+seed 42, Q_CHUNK=256, HOST=file, RING=6, VAE resident. One clear action per segment,
+fixed medium shot, exactly one SpongeBob + one Patrick (pink starfish, green shorts).
+Prepare (download + prequant): 17m16s. Pinned host residency: refused by guard
+(requires >=40GB available RAM). Still test steps=2: RING=3 denoise 221.4s
+(read-wait 105.5s) vs RING=6 denoise 220.4s (read-wait 61.5s).
+
+| Segment | Placement | GEN_SECONDS | avg_step | decode | peak VRAM | audio_rms | out bytes |
+|---|---|---|---|---|---|---|---|
+| seg1 wave | GPU0, parallel | 7655 | 2479s | 167s | 12.79GB | 0.050 | 1,247,066 |
+| seg2 bow | GPU1, parallel | 8452 | 2747s | 170s | 12.79GB | 0.039 | 1,240,427 |
+| seg3 fist bump | GPU0 after seg1 | 7793 | 2524s | 168s | 12.79GB | 0.056 | 1,315,369 |
+
+- Transformer pass read-wait: 0.00s at RING=6 with warm OS page cache (26GiB buff/cache);
+  compute-bound on T4. Dual-GPU parallel contention costs ~5-10% per pass vs single.
+- Output: h264 1344x768 24fps 5.17s + AAC 32kHz native audio track in every segment.
+- Frame QA (1s/2.5s/4.5s): exactly one SpongeBob and one Patrick in all frames,
+  actions readable, no duplicates; seg2 has a mid-segment push-in, back to medium by 4.5s.
+- Wall clock: seg1+seg2 parallel batch ~2h24m, seg3 pipelined on the freed GPU ~2h10m.
