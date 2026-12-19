@@ -1,20 +1,20 @@
 """Single-shot MiniMax-H3 CLI for a 16GB Tesla T4 (Colab / Kaggle).
 
-Run inside the upstream checkout (animede/Diffusers_minimax-h3 @ 247ebdd)
-with its venv, prequant cache on local disk under models/prequant/.
-Env defaults below are the measured-working T4 config; anything exported
-in the shell before Python starts overrides them.
+Defaults (v3, verified 2026-12-19 on Kaggle dual T4 x2, 31GB RAM):
+  mute=False (native synchronized audio), steps=4 (Turbo), 1344x768, 5s,
+  one clear action per segment, fixed medium shot, exactly one SpongeBob
+  and one Patrick (pink starfish, green shorts).
+  H3_GROUP_STREAM_HOST=file, H3_GROUP_STREAM_RING=6.
+  Pinned host residency is refused below 40GB available RAM (measured:
+  30.8GB available on Kaggle), so file streaming + OS page cache is used;
+  read-wait was 0.00s per transformer pass at RING=6.
+  Measured GEN_SECONDS: seg1 7655, seg2 8452 (dual-GPU parallel),
+  seg3 7793 (started on the freed GPU); avg_step 2479/2747/2524s,
+  peak VRAM 12.79GB, audio_rms 0.050/0.039/0.056 (AAC 32kHz in mp4).
 
-Defaults (v2): native audio ON (mute=False), turbo steps=4.
-steps=2 was measured too blurry / character identity drift on Kaggle T4x2;
-steps=4 costs 3 denoise passes. Use --mute only for silent previews.
-
-Prompt template (one clear action per segment, pin character identity):
-  PROMPT_TEMPLATE + " <single action>. Audio: <music/sfx>, synchronized sound."
-
-Examples:
-  venv/bin/python h3_gen.py --still --steps 2 --out /content/drive/MyDrive/still.mp4 --prompt "..."
-  venv/bin/python h3_gen.py --width 1344 --height 768 --seconds 5 --steps 4 --seed 42 --out /content/drive/MyDrive/seg1.mp4 --prompt "..."
+Run from the upstream checkout root (or set PYTHONPATH to it) so that
+`core.runner` imports. Set H3_OUTPUT_DIR when /content is not writable
+(e.g. Kaggle: H3_OUTPUT_DIR=/tmp/h3work/seg1/outputs).
 """
 import argparse
 import logging
@@ -25,20 +25,26 @@ import time
 from pathlib import Path
 
 PROMPT_TEMPLATE = (
-    "3D animated cartoon, fixed camera, static medium shot, underwater sandy "
-    "beach in Bikini Bottom, exactly two characters in frame: exactly one "
-    "SpongeBob SquarePants, a yellow square sponge with big blue eyes, white "
-    "shirt, red tie and brown square pants, and exactly one Patrick Star, a "
-    "pink starfish with a pointed head and green shorts with purple flowers. "
-    "No other characters, no duplicates, no extra limbs. Keep both characters "
-    "fully visible, clearly separated, sharp clean shapes, simple background "
-    "with one striped beach umbrella."
+    "3D animated cartoon, fixed camera, static medium shot, underwater "
+    "sandy beach in Bikini Bottom, exactly two characters in frame: "
+    "exactly one SpongeBob SquarePants, a yellow square sponge with big "
+    "blue eyes, white shirt, red tie and brown square pants, and exactly "
+    "one Patrick Star, a pink starfish with a pointed head and green "
+    "shorts with purple flowers. No other characters, no duplicates, no "
+    "extra limbs. Keep both characters fully visible, clearly separated, "
+    "sharp clean shapes, simple background with one striped beach umbrella."
 )
 
 SEGMENT_PROMPTS = {
-    "seg1": PROMPT_TEMPLATE + " They face each other in playful karate stances and bow once, ready for a friendly match. Audio: cheerful cartoon music, a drum roll and a playful hya shout, synchronized sound.",
-    "seg2": PROMPT_TEMPLATE + " They tumble together in one slow playful roll and bump into the beach umbrella, which flips over. Audio: cheerful cartoon music, rolling boing sounds, a soft thump and giggles, synchronized sound.",
-    "seg3": PROMPT_TEMPLATE + " They do one clear fist bump, then laugh together with big smiles. Audio: cheerful cartoon music, a pop sound on the fist bump and happy laughter, synchronized sound.",
+    "seg1": PROMPT_TEMPLATE + " They stand side by side facing the camera "
+            "and wave one hand slowly at the camera. Audio: cheerful "
+            "cartoon music and happy giggles, synchronized sound.",
+    "seg2": PROMPT_TEMPLATE + " They stand side by side facing the camera "
+            "and bow once slowly together. Audio: cheerful cartoon music, "
+            "a soft drum roll and a playful pop, synchronized sound.",
+    "seg3": PROMPT_TEMPLATE + " They turn to face each other and do one "
+            "clear slow fist bump. Audio: cheerful cartoon music, a pop "
+            "sound on the fist bump and happy laughter, synchronized sound.",
 }
 
 logging.basicConfig(level=logging.INFO,
@@ -49,7 +55,7 @@ for _k, _v in dict(
     H3_GROUP_STREAM="own",
     H3_GROUP_STREAM_HOST="file",
     H3_ATTN_Q_CHUNK="256",
-    H3_GROUP_STREAM_RING="3",
+    H3_GROUP_STREAM_RING="6",
     H3_VAE_DECODER_RESIDENT="1",
     H3_LEAN_BLOCK="0",
     H3_TURBO_LORA="1",
@@ -88,7 +94,7 @@ def main():
               seconds=a.seconds, num_inference_steps=a.steps, seed=a.seed,
               turbo=True, mute=a.mute, still=a.still)
     print("CONFIG", kw, flush=True)
-    runner = MiniMaxH3Runner(Path("/content/h3/outputs"))
+    runner = MiniMaxH3Runner(Path(os.environ.get("H3_OUTPUT_DIR", "/content/h3/outputs")))
     torch.cuda.reset_peak_memory_stats()
     t0 = time.time()
     r = runner.generate(**kw)
